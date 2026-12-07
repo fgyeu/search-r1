@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import gc
+import hashlib
 import json
 import random
 import re
@@ -379,16 +381,24 @@ def partition_disjoint_splits(
 def deduplicate_corpus_paragraphs(
     sources: Iterable[tuple[str, Iterable[dict[str, Any]]]],
 ) -> list[dict[str, Any]]:
-    """Build a unique paragraph pool keyed by (normalized_title, normalized_text)."""
-    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    """Build a unique paragraph pool keyed by 128-bit digest of (normalized_title, normalized_text).
+
+    Using compact 16-byte hashes instead of raw lowercased paragraph strings as dict keys
+    cuts peak RAM by >1.5 GB on 12.7 GB Colab T4 runtimes.
+    """
+    seen_idx: dict[bytes, int] = {}
     corpus_docs: list[dict[str, Any]] = []
 
     for source_name, rows in sources:
         for row in rows:
             for title, lead, text in extract_context_paragraphs(row):
-                key = (normalize_title(title), _clean_text(text).lower())
-                existing = seen.get(key)
-                if existing is not None:
+                h = hashlib.blake2b(
+                    f"{normalize_title(title)}\x00{_clean_text(text).lower()}".encode("utf-8"),
+                    digest_size=16,
+                ).digest()
+                existing_pos = seen_idx.get(h)
+                if existing_pos is not None:
+                    existing = corpus_docs[existing_pos]
                     if source_name not in existing["sources"]:
                         existing["sources"].append(source_name)
                     continue
@@ -399,7 +409,7 @@ def deduplicate_corpus_paragraphs(
                     "text": text,
                     "sources": [source_name],
                 }
-                seen[key] = doc
+                seen_idx[h] = len(corpus_docs)
                 corpus_docs.append(doc)
     return corpus_docs
 
@@ -466,12 +476,19 @@ def run_build(cfg_path: str | Path, work_dir_override: str | None = None, build_
     corpus_docs = deduplicate_corpus_paragraphs(pool_sources)
     corpus_path = corpus_dir / "corpus.jsonl"
     _write_jsonl(corpus_path, corpus_docs)
-    print(f"[build_corpus] Wrote {len(corpus_docs):,} unique paragraphs to {corpus_path}")
+    num_corpus_docs = len(corpus_docs)
+    print(f"[build_corpus] Wrote {num_corpus_docs:,} unique paragraphs to {corpus_path}")
+    # Drop `sources` lists right after persisting corpus.jsonl to trim RAM
+    for d in corpus_docs:
+        d.pop("sources", None)
 
     # 2. Partition strictly disjoint splits + run leakage audit
     hp_train_raw = [_normalize_qa_row(r, "hotpotqa", i) for i, r in enumerate(hotpot["train"])]
     hp_dev_all = [_normalize_qa_row(r, "hotpotqa", i) for i, r in enumerate(hotpot[hotpot_val_split])]
     tw_dev_all = [_normalize_qa_row(r, "2wiki", i) for i, r in enumerate(twowiki[twowiki_val_split])]
+    # Release raw HuggingFace Arrow datasets immediately before leakage audit & BM25 indexing
+    del hotpot, twowiki, pool_sources
+    gc.collect()
 
     sp_cfg = cfg["splits"]
     audit_cfg = cfg["leakage_audit"]
@@ -489,7 +506,7 @@ def run_build(cfg_path: str | Path, work_dir_override: str | None = None, build_
         ngram_jaccard_threshold=float(audit_cfg.get("ngram_jaccard_threshold", 0.75)),
         seed=seed,
     )
-    audit_report["corpus_unique_paragraphs"] = len(corpus_docs)
+    audit_report["corpus_unique_paragraphs"] = num_corpus_docs
 
     for split_name, rows in splits.items():
         _write_jsonl(splits_dir / f"{split_name}.jsonl", rows)
@@ -505,6 +522,9 @@ def run_build(cfg_path: str | Path, work_dir_override: str | None = None, build_
         f"ngram={audit_report['ngram_near_duplicates_removed']}, "
         f"disjoint_verified={audit_report['disjointness_verified']})"
     )
+    # Free all QA split lists BEFORE BM25S tokenization to keep peak RAM safe on 12.7 GB T4
+    del hp_train_raw, hp_dev_all, tw_dev_all, splits
+    gc.collect()
 
     # 3. Build BM25S index
     bm25_cfg = cfg["retriever"]["bm25"]

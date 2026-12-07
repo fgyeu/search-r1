@@ -370,3 +370,21 @@ def test_partition_disjoint_splits_and_list_answer_aliases() -> None:
     assert "hp_tr_clean_hard" in id_sets["hotpot_train_clean"]
 
 
+def test_all_notebook_code_cells_are_valid_pure_python() -> None:
+    import ast
+    import json
+
+    nb_dir = Path(__file__).resolve().parent.parent / "notebooks"
+    nb_files = sorted(nb_dir.glob("*.ipynb"))
+    assert nb_files, "Expected at least one notebook in notebooks/"
+    for nb_path in nb_files:
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        for idx, cell in enumerate(nb["cells"]):
+            if cell.get("cell_type") != "code":
+                continue
+            src = "".join(cell.get("source", []))
+            # Ensures zero IPython magic syntax traps (e.g. comment before %%bash)
+            ast.parse(src, filename=f"{nb_path.name}#cell_{idx}")
+
+
+

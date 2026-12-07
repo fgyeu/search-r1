@@ -97,7 +97,17 @@ def _load_hf_model_and_tokenizer(
         "fp16": torch.float16,
         "float32": torch.float32,
     }
-    torch_dtype = dtype_map.get(dtype_str.lower(), torch.bfloat16)
+    if dtype_str.lower() == "auto":
+        if torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] >= 8:
+            torch_dtype = torch.bfloat16
+        elif torch.cuda.is_available():
+            # Turing GPUs (e.g. Colab T4, sm_75) lack native bf16 Tensor Cores -> use fp16
+            torch_dtype = torch.float16
+        else:
+            torch_dtype = torch.float32
+    else:
+        torch_dtype = dtype_map.get(dtype_str.lower(), torch.bfloat16)
+    print(f"[run_eval] Selected torch_dtype={torch_dtype}")
 
     tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=False)
     if tokenizer.pad_token_id is None:
@@ -411,6 +421,7 @@ def main() -> None:
     )
     parser.add_argument("--run_tag", type=str, default=None, help="Tag isolating eval runs (default: retriever mode).")
     parser.add_argument("--batch_size", type=int, default=None)
+    parser.add_argument("--dtype", type=str, default=None, help="auto | bfloat16 | float16 | float32")
     args = parser.parse_args()
 
     eval_cfg = load_yaml(args.eval_config)
@@ -420,7 +431,7 @@ def main() -> None:
 
     model_name = args.model_name or eval_cfg["model_name"]
     batch_size = int(args.batch_size or eval_cfg["runtime"].get("batch_size", 16))
-    dtype_str = str(eval_cfg["runtime"].get("dtype", "bfloat16"))
+    dtype_str = str(args.dtype or eval_cfg["runtime"].get("dtype", "auto"))
     retriever_mode = args.retriever_mode or data_cfg["retriever"].get("mode", "bm25")
     run_tag = args.run_tag or retriever_mode
 
@@ -526,6 +537,13 @@ def main() -> None:
                 f"F1={summary['f1']:.4f} | EvRec={summary['evidence_recall']:.4f} | "
                 f"Turns={summary['avg_search_turns']:.2f} | Fmt={summary['format_valid_rate']:.3f}"
             )
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
 
     md_table = aggregate_eval_dir(
         eval_dir,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 from pathlib import Path
 from typing import Any, Sequence
@@ -84,8 +85,12 @@ class BM25Retriever(BaseRetriever):
             stopwords=stopwords,
             show_progress=show_progress,
         )
+        del indexed_texts
+        gc.collect()
         retriever = bm25s.BM25(method=method, k1=k1, b=b)
         retriever.index(corpus_tokens, show_progress=show_progress)
+        del corpus_tokens
+        gc.collect()
         return cls(
             retriever=retriever,
             corpus_docs=corpus_docs,

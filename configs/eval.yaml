@@ -44,6 +44,6 @@ decoding:
     do_sample: true
 
 runtime:
-  backend: "hf" # "hf" (default on L4) or "vllm"
+  backend: "hf" # "hf" (default on L4/T4) or "vllm"
   batch_size: 16
-  dtype: "bfloat16"
+  dtype: "auto" # auto: bfloat16 on L4/A100 (sm>=80), float16 on T4 (sm75)
