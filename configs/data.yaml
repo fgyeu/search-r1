@@ -1,0 +1,71 @@
+# Data, corpus construction, leakage audit, and retrieval gate configuration
+
+seed: 42
+
+datasets:
+  hotpotqa:
+    hf_name: "hotpotqa/hotpot_qa"
+    hf_config: "distractor"
+  twowiki:
+    hf_name: "framolfese/2WikiMultihopQA"
+    hf_config: null
+
+paths:
+  # On Colab, set work_dir to local SSD (/content/work) and drive_dir to Google Drive (5 TB)
+  work_dir: "/content/work"
+  drive_dir: "/content/drive/MyDrive/search_r1_artifacts"
+  corpus_subdir: "corpus"
+  splits_subdir: "splits"
+  index_subdir: "indexes"
+
+corpus:
+  # Fixed question-agnostic Wikipedia paragraph pool from HotpotQA + 2Wiki contexts
+  include_hotpot_train: true
+  include_hotpot_dev: true
+  include_2wiki_train: true
+  include_2wiki_dev: true
+  # Boost title and lead sentence in BM25S indexed text
+  title_boost_repeat: 2
+  include_lead_sentence_boost: true
+
+leakage_audit:
+  # Remove HotpotQA train items matching or near-duplicating ANY eval/val/gate/easy_eval question
+  exact_match_filter: true
+  ngram_size: 4
+  ngram_jaccard_threshold: 0.75
+
+splits:
+  # All 4 split families below are GUARANTEED mutually disjoint by programmatic assertion:
+  #   1) Test splits: hotpot_dev_{500,1000}, 2wiki_dev_{500,1000} (500 is stratified subset of 1000)
+  #   2) Checkpoint/SFT validation: hotpot_mini_val_100 (disjoint from test)
+  #   3) Retriever architecture gate: hotpot_oracle_gate_300, 2wiki_oracle_gate_300 (disjoint from test & mini_val)
+  #   4) Easy over-search eval: hotpot_easy_eval_200 (disjoint from train_clean, test, mini_val, gate)
+  hotpot_dev_sizes: [500, 1000]
+  twowiki_dev_sizes: [500, 1000]
+  mini_val_size: 100
+  oracle_gate_size: 300
+  easy_eval_size: 200
+
+retriever:
+  mode: "bm25" # "bm25" (default) or "hybrid" (activated if M1 oracle Recall@3/@5 gate triggers)
+  # Note: top_k is configured per caller in eval.yaml (observation/single_turn_rag) and rl_a100.yaml
+  lru_cache_size: 50000
+  bm25:
+    method: "lucene"
+    k1: 1.5
+    b: 0.75
+  hybrid:
+    dense_model: "BAAI/bge-small-en-v1.5"
+    dense_batch_size: 256
+    faiss_nlist: 1024
+    faiss_nprobe: 16
+    candidate_k: 20
+    rrf_k: 60
+
+oracle_gate:
+  bootstrap_resamples: 500
+  ks: [3, 5, 20]
+  # Trigger hybrid retriever if either disjoint oracle_gate split falls below thresholds
+  min_gold_title_recall_at_3: 0.72
+  min_gold_title_recall_at_5: 0.80
+  min_entity_noisy_recall_at_5: 0.55

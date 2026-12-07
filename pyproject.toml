@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.24.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "search-r1-lite"
+version = "0.1.0"
+description = "Lightweight single-GPU Agentic RL (Search-R1) for multi-hop retrieval QA on Qwen2.5-3B-Instruct."
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy>=1.26.0,<3.0.0",
+    "scipy>=1.11.0",
+    "pyyaml>=6.0.1",
+    "tqdm>=4.66.0",
+    "pydantic>=2.7.0",
+    "bm25s>=0.2.6",
+]
+
+[project.optional-dependencies]
+data = [
+    "datasets>=3.0.0,<5.0.0",
+    "pyarrow>=15.0.0",
+]
+hybrid = [
+    "faiss-cpu>=1.8.0",
+    "sentence-transformers>=3.0.0",
+]
+train = [
+    "transformers>=4.46.0,<5.0.0",
+    "accelerate>=1.0.0",
+    "peft>=0.13.0",
+    "safetensors>=0.4.3",
+]
+vllm = [
+    "vllm>=0.6.6",
+]
+dev = [
+    "pytest>=8.2.0",
+    "ruff>=0.6.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/search_r1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]

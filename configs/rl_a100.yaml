@@ -1,0 +1,110 @@
+# Planned M2/M3 configuration (locked at architecture alignment; trainer implemented in M2)
+# Single-GPU Agentic RL: A100 40GB floor, auto-scales on 80GB VRAM
+
+seed: 42
+base_model: "Qwen/Qwen2.5-3B-Instruct"
+
+offline_difficulty_filter:
+  # Run on L4 strictly over hotpot_train_clean.jsonl \ sft_reserved_ids (NEVER touches dev or hotpot_easy_eval_200!)
+  # Use standalone vLLM on merged base_sft (~40 min on L4 for 7,000 x 2 = 14,000 trajectories)
+  disjoint_from_sft_ids: true
+  candidate_pool_size: 7000
+  rollouts_per_prompt: 2
+  target_pool_min: 2500
+  target_pool_max: 3500
+  # Keep 3 bands: ~70-75% mixed (1/2) + ~15-20% hard (0/2: 70% near-miss + 30% random) + ~10% easy (2/2)
+  include_hard_ratio: 0.18
+  hard_near_miss_share: 0.70
+  include_easy_train_ratio: 0.10
+
+rollout:
+  preferred_backend: "vllm" # 3-step startup self-check; immediate fallback to "hf" on failure
+  fallback_backend: "hf"
+  # VRAM memo: on HF fallback, keep return_logprobs=False during generate() (never cache [B, T, V] logits);
+  # compute exact old_logprobs via torch.no_grad() + Chunked Forward right before PPO epochs.
+  hf_generate_return_logprobs: false
+  group_size: 6
+  batch_prompts: 12 # 12 * 6 = 72 rollouts per rollout iteration
+  temperature: 0.8
+  top_p: 0.95
+  max_search_calls: 4
+  max_tokens_per_turn: 256
+  max_seq_len: 3584
+  vllm:
+    enable_sleep_mode: true
+    sleep_level: 1
+    enable_lora: true
+    max_loras: 1
+    max_cpu_loras: 1
+    enable_prefix_caching: false
+    enforce_eager: true
+    gpu_memory_utilization: 0.42
+    lora_shm_dir: "/dev/shm/search_r1_lora_active"
+
+training:
+  # Multi-minibatch PPO/DAPO updates per rollout batch so r_t(theta) != 1 and Clip-Higher is genuinely active!
+  # 72 rollouts -> 3 mini-batches (24 rollouts each) x 2 PPO epochs = 6 optimizer updates per rollout iter.
+  ppo_epochs: 2
+  num_minibatches: 3
+  max_rollout_steps: 150 # 150 rollout iters = 900 optimizer steps (~1,800 prompts, ~3.2-3.5h A100 40GB)
+  # A100 40GB floor with Chunked Log-Softmax (peak ~12 GB @ B=2); drops to B=1 on long seqs
+  micro_batch_size_40gb: 2
+  long_seq_micro_batch_1_threshold: 2800
+  micro_batch_size_80gb: 4
+  chunked_logprob_chunk_size: 256 # Never materialize full [B, 3584, 151936] fp32 logits
+  gradient_checkpointing: true
+  # Token-level loss denominator: precomputed sum of assistant-only active tokens across ENTIRE mini-batch
+  loss_normalization: "minibatch_active_tokens"
+  learning_rate: 1.0e-5
+  min_learning_rate: 2.0e-6
+  warmup_optimizer_steps: 30 # 5 rollout iters x 6 updates
+  max_grad_norm: 1.0
+  # Decoupled TIS (detached outside min) + DAPO Clip-Higher + standalone K3 KL (NOT in reward!)
+  clip_eps_low: 0.20
+  clip_eps_high: 0.28
+  tis_clip_cap: 2.0
+  kl_estimator: "k3"
+  kl_beta: 0.005 # Standalone token-level KL loss term via disable_adapter() (pi_ref = pi_SFT)
+  lora:
+    r: 32
+    alpha: 64
+    dropout: 0.0
+    target_modules: ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+credit_assignment:
+  turn_gamma: 0.95
+  gold_title_step_reward: 0.10
+  max_gold_titles_rewarded: 2
+  dup_query_penalty: 0.10
+  answer_max_words_for_f1: 15
+  invalid_format_penalty: -0.30
+  wrong_zero_search_penalty: -0.10
+  advantage_clip: 3.0
+  # Asymmetric Zero-Variance Rule:
+  #   1) All-correct group (min(R_out) >= 0.95 & std < eps): ALWAYS MASKED (never penalize 0/1-turn wins!)
+  #   2) Mixed-outcome group (std(R_out) >= eps): FULL outcome + annealed <search>-span step advantage
+  #   3) All-wrong group (max(R_out) < 0.05 & std(R_out) < eps):
+  #        - if std(r_step) >= eps: keep ONLY annealed <search>-span step advantage to bootstrap Hop-1
+  #        - else: MASKED
+  skip_all_correct_groups: true
+  allow_step_only_on_all_wrong: true
+  zero_var_eps: 1.0e-4
+  # Stationary pre-mask batch statistics for unit-std A_out_norm and A_step_norm; anneal lambda over training
+  step_baseline_scope: "pre_mask_rollout_batch"
+  step_weight_start: 0.25
+  step_weight_end: 0.05
+  log_step_vs_outcome_adv_ratio: true
+
+checkpointing:
+  # 5 TB Google Drive: keep fixed-interval historical checkpoints + latest + best + full rollout logs
+  # Record parent_sft_lora_path in checkpoint_meta.json so M4 eval always merges [sft_lora, rl_lora] in order!
+  val_split: "hotpot_mini_val_100.jsonl" # Strictly disjoint from dev_500 / dev_1000 test sets
+  save_every_rollout_steps: 30
+  eval_every_rollout_steps: 20
+  save_raw_rollouts: true
+  max_wall_time_min: 195
+
+guardrails:
+  min_entropy_ratio: 0.40
+  max_clip_fraction: 0.35
+  max_length_drop_ratio: 0.30

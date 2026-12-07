@@ -1,0 +1,43 @@
+# Planned M2 configuration (locked at architecture alignment; trainer implemented in M2)
+# Micro Cold-Start SFT: format + multi-hop initiation on L4 using Qwen2.5-7B-Instruct teacher traces
+
+seed: 42
+student_model: "Qwen/Qwen2.5-3B-Instruct"
+teacher_model: "Qwen/Qwen2.5-7B-Instruct"
+
+synthesis:
+  # Sampled strictly from leakage-audited hotpot_train_clean.jsonl and reserved DISJOINT from RL pool
+  candidate_questions: 1500
+  reserve_disjoint_from_rl_pool: true
+  target_examples: 450
+  # Mix 10-15% single-turn correct retrieval traces so model does not over-search easy questions.
+  # Anti-hallucination guard: a turns==1 trace is accepted ONLY if evidence_all_covered==1.0 OR
+  # the exact normalized answer appears verbatim inside Turn 1 <information> (blocks 7B->3B memory distillation!).
+  single_turn_ratio: 0.12
+  single_turn_require_all_gold_or_answer_in_obs: true
+  min_multi_turn_searches: 2
+  require_em: true
+  require_evidence_grounded: true
+  temperature: 0.6
+  top_p: 0.95
+
+training:
+  epochs: 1
+  learning_rate: 5.0e-5
+  warmup_ratio: 0.1
+  batch_size: 2
+  gradient_accumulation_steps: 8
+  max_seq_len: 3584
+  # Merge SFT LoRA in fp32 -> cast to bf16 when exporting local base_sft for M3 RL
+  merge_dtype: "float32"
+  lora:
+    r: 32
+    alpha: 64
+    dropout: 0.05
+    target_modules: ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+pre_rl_gate:
+  # Strictly disjoint hotpot_mini_val_100.jsonl (0 overlap with dev_500 / dev_1000 test sets)
+  val_split: "hotpot_mini_val_100.jsonl"
+  min_format_valid_rate: 0.95
+  min_em: 0.15

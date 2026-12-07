@@ -1,0 +1,49 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+/.venv/
+/venv/
+/env/
+.pytest_cache/
+.ruff_cache/
+pytest-of-*/
+*.egg-info/
+/dist/
+/build/
+
+# Secrets & local credentials (NEVER commit keys or tokens)
+.env
+.env.*
+*.pem
+*.key
+*secret*
+*token*
+credentials*.json
+
+# Temporary brainstorming / scratch scripts
+brainstorm_*.md
+claude_*.md
+run_claude*.py
+
+# Data, indexes, checkpoints, logs (root-anchored so src/search_r1/data & src/search_r1/env are tracked!)
+/data/
+/artifacts/
+/outputs/
+/checkpoints/
+/logs/
+/wandb/
+*.jsonl
+*.parquet
+*.faiss
+*.npy
+*.pt
+*.safetensors
+
+# Jupyter, IDE & OS
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp

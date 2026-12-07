@@ -1,0 +1,49 @@
+# Unified evaluation configuration (shared corpus, observation truncator, true greedy decoding)
+
+seed: 42
+model_name: "Qwen/Qwen2.5-3B-Instruct"
+
+paths:
+  work_dir: "/content/work"
+  drive_dir: "/content/drive/MyDrive/search_r1_artifacts"
+  eval_output_subdir: "eval_results"
+
+benchmarks:
+  # Default 500 per benchmark; switch to 1000 for full-scale L4 final eval
+  hotpot_dev_size: 500
+  twowiki_dev_size: 500
+  # Strictly eval-only easy split (disjoint from train_clean, dev_500/1000, mini_val, oracle_gate)
+  easy_eval_size: 200
+
+observation:
+  top_k: 3
+  max_doc_words: 100
+  max_search_calls: 4
+  max_tokens_per_turn: 256
+  max_seq_len: 3584
+  dup_query_jaccard_threshold: 0.85
+
+single_turn_rag:
+  # Fixed Top-6 paragraphs: aligns with expected 2-hop multi-turn budget (~2 searches x Top-3 = 6 docs)
+  top_k: 6
+  max_doc_words: 100
+  max_new_tokens: 256
+
+decoding:
+  # Main comparison table uses strictly pure greedy argmax (top_k=None, repetition_penalty=1.0)
+  greedy:
+    temperature: 0.0
+    top_p: 1.0
+    do_sample: false
+  # Pass@k sampling diagnostics (implemented in M4)
+  pass_at_k:
+    k: 4
+    sample_size_per_benchmark: 100
+    temperature: 0.7
+    top_p: 0.95
+    do_sample: true
+
+runtime:
+  backend: "hf" # "hf" (default on L4) or "vllm"
+  batch_size: 16
+  dtype: "bfloat16"
